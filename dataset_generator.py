@@ -1,37 +1,21 @@
 import os
-import re
+from pathlib import Path
+
 import sounddevice as sd
 import soundfile as sf
 import librosa
 import numpy as np
 import winsound
 
+from dataset_recordings import metadata_bytes, prompt_key, read_metadata, sentence_index, split_sentences
+
 # -------- CONFIG --------
 TEXT_FILE = "texts/rec0.txt"   # Your input text file
 OUTPUT_DIR = "data/oostfraeisk"                # Where recordings and metadata.csv will be saved
 SAMPLE_RATE = 22050                      # Sample rate for recording (Hz)
 CHANNELS = 1                             # Mono audio
-MAX_WORDS = 25                           # Maximum words per segment
 DEFAULT_SPEAKER_ID = "speaker_2"         # Standard-Sprecher-ID für metadata_multispeaker.csv
 # -------------------------
-
-def split_sentences(text):
-    """Split into sentences, then break long ones into shorter phrases."""
-    sentences = re.split(r'(?<=[\n])+', text.strip())
-    processed = []
-    for s in sentences:
-        s = s.strip()
-        if not s:
-            continue
-        words = s.split()
-        if len(words) > MAX_WORDS:
-            # Break into chunks
-            for i in range(0, len(words), MAX_WORDS):
-                chunk = " ".join(words[i:i+MAX_WORDS])
-                processed.append(chunk.strip())
-        else:
-            processed.append(s)
-    return processed
 
 def trim_silence(audio, top_db=35):
     """Trim trailing silence from audio using librosa."""
@@ -83,20 +67,10 @@ def record_sentence(sentence, filename, device=None):
 
 def load_existing_metadata(metadata_path):
     """Load sentences and last index from metadata.csv if it exists."""
-    existing_sentences = set()
-    last_index = 0
-    if os.path.exists(metadata_path):
-        with open(metadata_path, "r", encoding="utf-8") as meta:
-            for line in meta:
-                parts = line.strip().split("|")
-                if len(parts) >= 2:
-                    existing_sentences.add(parts[1])
-                    # Extract index from filename (e.g., sentence_0005)
-                    match = re.match(r"sentence_(\d+)", parts[0])
-                    if match:
-                        idx = int(match.group(1))
-                        last_index = max(last_index, idx)
-    return existing_sentences, last_index
+    path = Path(metadata_path)
+    rows = read_metadata(path) if path.is_file() else {}
+    sentences = {prompt_key(text) for fields in rows.values() for text in fields}
+    return sentences, max(map(sentence_index, rows), default=0)
 
 def main():
     os.makedirs(os.path.join(OUTPUT_DIR, "wavs"), exist_ok=True)
@@ -121,28 +95,29 @@ def main():
     multispeaker_path = os.path.join(OUTPUT_DIR, "metadata_multispeaker.csv")
     existing_sentences, last_index = load_existing_metadata(metadata_path)
 
-    with open(metadata_path, "a", encoding="utf-8") as meta, \
-         open(multispeaker_path, "a", encoding="utf-8") as multi:
+    with open(metadata_path, "ab") as meta, open(multispeaker_path, "ab") as multi:
         sentence_num = last_index + 1
         for sentence in sentences:
-            if sentence in existing_sentences:
+            key = prompt_key(sentence)
+            if key in existing_sentences:
                 print(f"Skipping already in metadata: {sentence}")
                 continue
 
             filename = f"sentence_{sentence_num:04d}"
             filepath = os.path.join(OUTPUT_DIR, f"wavs/{filename}.wav")
 
-            # Skip if already recorded
-            if os.path.exists(filepath):
-                print(f"Skipping already recorded: {filename}, {sentence}")
+            # An unmatched WAV may have been copied in before its metadata.
+            while os.path.exists(filepath):
                 sentence_num += 1
-                continue
+                filename = f"sentence_{sentence_num:04d}"
+                filepath = os.path.join(OUTPUT_DIR, f"wavs/{filename}.wav")
 
             record_sentence(sentence, filepath, device)
-            meta.write(f"{filename}|{sentence}|{sentence}\n")
+            meta.write(metadata_bytes([(filename, sentence, sentence)], "\r\n"))
             meta.flush()
-            multi.write(f"{filename}|{speaker_id}|{sentence}\n")
+            multi.write(metadata_bytes([(filename, speaker_id, sentence)], "\r\n"))
             multi.flush()
+            existing_sentences.add(key)
             sentence_num += 1
 
     print("\n✅ Recording session complete!")

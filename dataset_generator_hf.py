@@ -1,392 +1,214 @@
-"""
-East Frisian TTS Dataset Generator — HuggingFace Space Version
+"""Browser recorder for the East Frisian TTS dataset."""
 
-A browser-based recording tool for adding new audio to the East Frisian TTS dataset.
-Sentences that already have recordings (listed in metadata.csv) are skipped.
-Only newly recorded audio is included in the downloadable zip.
-
-Deploy as a HuggingFace Space (Gradio SDK).
-"""
-
+import io
 import os
-import re
-import zipfile
+import sqlite3
 import tempfile
-import shutil
-import numpy as np
+import zipfile
+from contextlib import closing, contextmanager
+from itertools import chain
+from pathlib import Path
+
 import gradio as gr
 import librosa
+import numpy as np
 import soundfile as sf
 
-# -------- CONFIG --------
-TEXT_FILE = "texts/rec0.txt"
-METADATA_FILE = "data/metadata.csv"
-NEW_WAVS_DIR = "new_recordings/wavs"
-NEW_METADATA_FILE = "new_recordings/metadata.csv"
-NEW_MULTISPEAKER_METADATA_FILE = "new_recordings/metadata_multispeaker.csv"
-SAMPLE_RATE = 22050
-CHANNELS = 1
-MAX_WORDS = 25
-SPEAKER_IDS = ["speaker_1", "speaker_2"]
-# -------------------------
+from dataset_recordings import (
+    DATASET,
+    METADATA,
+    MULTISPEAKER,
+    SAMPLE_RATE,
+    SPEAKER_IDS,
+    metadata_bytes,
+    prompt_key,
+    read_metadata,
+    sentence_index,
+    split_sentences,
+)
 
-os.makedirs(NEW_WAVS_DIR, exist_ok=True)
-
-
-# =========================================================================
-# Text splitting (same logic as original dataset_generator.py)
-# =========================================================================
-
-def split_sentences(text):
-    """Split into sentences by newlines, then break long ones into chunks."""
-    sentences = re.split(r'(?<=[\n])+', text.strip())
-    processed = []
-    for s in sentences:
-        s = s.strip()
-        if not s:
-            continue
-        words = s.split()
-        if len(words) > MAX_WORDS:
-            for i in range(0, len(words), MAX_WORDS):
-                chunk = " ".join(words[i:i + MAX_WORDS])
-                processed.append(chunk.strip())
-        else:
-            processed.append(s)
-    return processed
+ROOT = Path(__file__).resolve().parent
+TEXT_FILE = ROOT / "texts" / "rec0.txt"
+SPACE_METADATA = ROOT / "data" / METADATA
+METADATA_FILE = SPACE_METADATA if SPACE_METADATA.is_file() else DATASET / METADATA
+RECORDINGS_DIR = Path(os.environ.get("RECORDER_DATA_DIR", ROOT / "recorder_data"))
+ALL_RECORDED = "All sentences have been recorded!"
 
 
-# =========================================================================
-# Metadata helpers
-# =========================================================================
-
-def load_existing_metadata(metadata_path):
-    """Return (set of recorded sentences, last numeric index)."""
-    existing_sentences = set()
-    last_index = 0
-    if os.path.exists(metadata_path):
-        with open(metadata_path, "r", encoding="utf-8") as f:
-            for line in f:
-                parts = line.strip().split("|")
-                if len(parts) >= 2:
-                    existing_sentences.add(parts[1])
-                    match = re.match(r"sentence_(\d+)", parts[0])
-                    if match:
-                        last_index = max(last_index, int(match.group(1)))
-    return existing_sentences, last_index
+@contextmanager
+def recording_db():
+    RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(RECORDINGS_DIR / "recordings.sqlite3", timeout=15)) as db:
+        with db:
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS recordings (
+                    number INTEGER PRIMARY KEY,
+                    prompt TEXT NOT NULL UNIQUE,
+                    text TEXT NOT NULL,
+                    speaker TEXT NOT NULL,
+                    audio BLOB NOT NULL
+                )"""
+            )
+            yield db
 
 
-def load_new_metadata(metadata_path):
-    """Return (set of recorded sentences, last numeric index) from new recordings."""
-    existing_sentences = set()
-    last_index = 0
-    if os.path.exists(metadata_path):
-        with open(metadata_path, "r", encoding="utf-8") as f:
-            for line in f:
-                parts = line.strip().split("|")
-                if len(parts) >= 2:
-                    existing_sentences.add(parts[1])
-                    match = re.match(r"sentence_(\d+)", parts[0])
-                    if match:
-                        last_index = max(last_index, int(match.group(1)))
-    return existing_sentences, last_index
+def load_prompts():
+    prompts = {}
+    for text in split_sentences(TEXT_FILE.read_text(encoding="utf-8-sig")):
+        prompts.setdefault(prompt_key(text), text)
+    return prompts
 
 
-# Padding (in seconds) added after the trim point so that final
-# consonants (e.g. trailing 't') are not clipped.
-TAIL_PAD_SEC = 0.2
+def recorded_prompts(metadata):
+    return {prompt_key(text) for fields in metadata.values() for text in fields}
 
 
-def trim_silence(audio, sr=SAMPLE_RATE, top_db=35):
-    """Trim leading/trailing silence, keeping a small tail pad."""
-    trimmed, (start, end) = librosa.effects.trim(audio, top_db=top_db)
-    # Re-attach a small portion after the trim endpoint so final
-    # plosives / fricatives are not cut off.
-    pad_samples = int(TAIL_PAD_SEC * sr)
-    end_padded = min(end + pad_samples, len(audio))
-    return audio[start:end_padded]
-
-
-# =========================================================================
-# Build the list of sentences that still need recording
-# =========================================================================
-
-def build_pending_sentences():
-    """Return list of sentences not yet in either the original or new metadata."""
-    with open(TEXT_FILE, "r", encoding="utf-8") as f:
-        text = f.read()
-    all_sentences = split_sentences(text)
-
-    orig_sentences, orig_last_idx = load_existing_metadata(METADATA_FILE)
-    new_sentences, new_last_idx = load_new_metadata(NEW_METADATA_FILE)
-
-    recorded = orig_sentences | new_sentences
-    last_index = max(orig_last_idx, new_last_idx)
-
-    pending = [s for s in all_sentences if s not in recorded]
-    return pending, last_index
-
-
-# =========================================================================
-# Gradio app state & callbacks
-# =========================================================================
-
-def get_status():
-    """Return a status string summarising progress."""
-    with open(TEXT_FILE, "r", encoding="utf-8") as f:
-        text = f.read()
-    total = len(split_sentences(text))
-
-    orig, _ = load_existing_metadata(METADATA_FILE)
-    new, _ = load_new_metadata(NEW_METADATA_FILE)
-    done = len(orig) + len(new)
-    remaining = total - done
-
-    new_count = len(new)
-    return (
-        f"**Total sentences:** {total}  \n"
-        f"**Already recorded (original dataset):** {len(orig)}  \n"
-        f"**Newly recorded in this session:** {new_count}  \n"
-        f"**Remaining:** {remaining}"
+def progress(skipped=None):
+    prompts = load_prompts()
+    baseline = recorded_prompts(read_metadata(METADATA_FILE))
+    with recording_db() as db:
+        saved = {prompt for (prompt,) in db.execute("SELECT prompt FROM recordings")}
+    remaining = prompts.keys() - baseline - saved
+    skipped = set(skipped or [])
+    pending = [text for key, text in prompts.items() if key in remaining and key not in skipped]
+    status = (
+        f"**{len(prompts)}** prompts  \n"
+        f"**{len(prompts.keys() & baseline)}** already in the dataset  \n"
+        f"**{len(saved)}** recordings available in the ZIP  \n"
+        f"**{len(remaining)}** still to record"
     )
+    if pending:
+        return pending[0], f"({len(pending)} prompts available)", status
+    return ALL_RECORDED if not remaining else "No unskipped prompts.", "", status
 
 
-def get_next_sentence(skipped=None):
-    """Fetch the next sentence that needs recording."""
-    pending, _ = build_pending_sentences()
-    if skipped:
-        pending = [s for s in pending if s not in skipped]
-    if not pending:
-        return "All sentences have been recorded!", ""
-    return pending[0], f"({len(pending)} sentences remaining)"
+def prepare_audio(audio):
+    rate, samples = audio
+    samples = np.asarray(samples)
+    if rate <= 0 or samples.ndim not in (1, 2) or not samples.size:
+        raise ValueError("Record some audio before saving.")
+    if np.issubdtype(samples.dtype, np.signedinteger):
+        samples = samples.astype(np.float32) / -np.iinfo(samples.dtype).min
+    else:
+        samples = samples.astype(np.float32)
+    if samples.ndim == 2:
+        samples = samples.mean(axis=1)
+    if not np.isfinite(samples).all() or not np.any(samples):
+        raise ValueError("The recording is silent or invalid. Please try again.")
+    if rate != SAMPLE_RATE:
+        samples = librosa.resample(samples, orig_sr=rate, target_sr=SAMPLE_RATE)
+    _, (start, end) = librosa.effects.trim(samples, top_db=35)
+    end += int(0.2 * SAMPLE_RATE)
+    buffer = io.BytesIO()
+    sf.write(buffer, samples[start:end], SAMPLE_RATE, format="WAV", subtype="PCM_16")
+    return buffer.getvalue()
+
+
+def store_recording(audio, text, speaker):
+    with recording_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        metadata = read_metadata(METADATA_FILE)
+        key = prompt_key(text)
+        if key in recorded_prompts(metadata) or db.execute(
+            "SELECT 1 FROM recordings WHERE prompt = ?", (key,)
+        ).fetchone():
+            return None
+        baseline_number = max(map(sentence_index, metadata), default=0)
+        (saved_number,) = db.execute("SELECT COALESCE(MAX(number), 0) FROM recordings").fetchone()
+        number = max(baseline_number, saved_number) + 1
+        db.execute(
+            "INSERT INTO recordings VALUES (?, ?, ?, ?, ?)",
+            (number, key, text, speaker, audio),
+        )
+        return f"sentence_{number:04d}"
 
 
 def save_recording(audio, sentence_text, speaker_id, skipped):
-    """
-    Process and save a recording.
-
-    Parameters
-    ----------
-    audio : tuple (sample_rate, numpy array)  — from gr.Audio(type="numpy")
-    sentence_text : str — the sentence that was read
-    speaker_id : str — ID of the person reading the sentence
-    skipped : set — sentences the user has skipped
-
-    Returns
-    -------
-    status_msg, next_sentence, remaining_info, updated_status, audio_clear, skipped
-    """
-    if skipped is None:
-        skipped = set()
+    unchanged = (gr.skip(), gr.skip(), gr.skip(), gr.skip())
     if audio is None:
-        return "No audio received. Please record again.", sentence_text, "", get_status(), None, skipped
+        return "Record some audio before saving.", *unchanged
+    prompts = load_prompts()
+    if (not sentence_text or prompts.get(prompt_key(sentence_text)) != sentence_text
+            or speaker_id not in SPEAKER_IDS):
+        return "Select a valid prompt and speaker.", *unchanged
+    try:
+        filename = store_recording(prepare_audio(audio), sentence_text, speaker_id)
+    except ValueError as error:
+        return str(error), *unchanged
 
-    if not sentence_text or sentence_text.startswith("All sentences"):
-        return "No more sentences to record.", sentence_text, "", get_status(), None, skipped
-
-    if speaker_id not in SPEAKER_IDS:
-        return "Please select a valid speaker ID.", sentence_text, "", get_status(), None, skipped
-
-    sr_in, data = audio
-
-    # Convert to float32 mono
-    if data.dtype != np.float32:
-        data = data.astype(np.float32)
-        # Gradio int16 range
-        if np.max(np.abs(data)) > 2.0:
-            data = data / 32768.0
-
-    if data.ndim > 1:
-        data = data.mean(axis=1)
-
-    # Resample to target rate if needed
-    if sr_in != SAMPLE_RATE:
-        data = librosa.resample(data, orig_sr=sr_in, target_sr=SAMPLE_RATE)
-
-    # Trim silence
-    data = trim_silence(data)
-
-    # Determine filename index
-    _, last_index = build_pending_sentences()
-    new_index = last_index + 1
-    filename = f"sentence_{new_index:04d}"
-    filepath = os.path.join(NEW_WAVS_DIR, f"{filename}.wav")
-
-    # Save wav
-    sf.write(filepath, data, SAMPLE_RATE)
-
-    # Append to new metadata
-    with open(NEW_METADATA_FILE, "a", encoding="utf-8") as f:
-        f.write(f"{filename}|{sentence_text}|{sentence_text}\n")
-
-    # Keep speaker-aware metadata separate so the existing single-speaker
-    # metadata remains compatible with the current training workflow.
-    with open(NEW_MULTISPEAKER_METADATA_FILE, "a", encoding="utf-8") as f:
-        f.write(f"{filename}|{speaker_id}|{sentence_text}\n")
-
-    # Get next sentence
-    next_sent, remaining = get_next_sentence(skipped)
-    status = get_status()
-
-    return f"Saved {filename}.wav for {speaker_id}", next_sent, remaining, status, None, skipped
-
-
-def skip_sentence(sentence_text, skipped):
-    """Skip the current sentence without recording and move to the next."""
-    if skipped is None:
-        skipped = set()
-    skipped.add(sentence_text)
-
-    next_sent, remaining = get_next_sentence(skipped)
-    return next_sent, remaining, get_status(), skipped
-
-
-def build_combined_metadata():
-    """Return the full combined metadata (original + new) as a string."""
-    lines = []
-    # Original entries
-    if os.path.exists(METADATA_FILE):
-        with open(METADATA_FILE, "r", encoding="utf-8") as f:
-            for line in f:
-                stripped = line.rstrip("\n")
-                if stripped:
-                    lines.append(stripped)
-    # New entries
-    if os.path.exists(NEW_METADATA_FILE):
-        with open(NEW_METADATA_FILE, "r", encoding="utf-8") as f:
-            for line in f:
-                stripped = line.rstrip("\n")
-                if stripped:
-                    lines.append(stripped)
-    return "\n".join(lines) + "\n" if lines else ""
+    if filename is None:
+        message = "This prompt already has a recording. Load the next prompt to continue."
+        return message, gr.skip(), gr.skip(), progress(skipped)[2], gr.skip()
+    return f"Saved {filename}.wav for {speaker_id}", *progress(skipped), None
 
 
 def download_new_recordings():
-    """Create a zip of new wav files + combined (old+new) metadata."""
-    new_sents, _ = load_new_metadata(NEW_METADATA_FILE)
-    if not new_sents:
-        return None
+    with recording_db() as db:
+        rows = db.execute("SELECT number, text, speaker, audio FROM recordings ORDER BY number")
+        first = rows.fetchone()
+        if first is None:
+            return None
 
-    zip_path = os.path.join(tempfile.gettempdir(), "new_recordings.zip")
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        # Combined metadata (old + new) so it can replace the original file
-        combined = build_combined_metadata()
-        zf.writestr("new_recordings/metadata.csv", combined)
+        with tempfile.NamedTemporaryFile(prefix="east-frisian-", suffix=".zip", delete=False) as out:
+            path = Path(out.name)
+            try:
+                with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+                    single = []
+                    multi = []
+                    for number, text, speaker, audio in chain((first,), rows):
+                        utterance_id = f"sentence_{number:04d}"
+                        single.append((utterance_id, text, text))
+                        multi.append((utterance_id, speaker, text))
+                        archive.writestr(f"new_recordings/wavs/{utterance_id}.wav", audio)
+                    archive.writestr(f"new_recordings/{METADATA}", metadata_bytes(single))
+                    archive.writestr(f"new_recordings/{MULTISPEAKER}", metadata_bytes(multi))
+            except Exception:
+                out.close()
+                path.unlink()
+                raise
+    return str(path)
 
-        # Piper multi-speaker format for the newly recorded files only:
-        # utterance_id|speaker_id|text
-        if os.path.exists(NEW_MULTISPEAKER_METADATA_FILE):
-            zf.write(
-                NEW_MULTISPEAKER_METADATA_FILE,
-                "new_recordings/metadata_multispeaker.csv",
-            )
-
-        # Add only the new wav files
-        if os.path.isdir(NEW_WAVS_DIR):
-            for wav_file in sorted(os.listdir(NEW_WAVS_DIR)):
-                if wav_file.endswith(".wav"):
-                    full_path = os.path.join(NEW_WAVS_DIR, wav_file)
-                    zf.write(full_path, f"new_recordings/wavs/{wav_file}")
-
-    return zip_path
-
-
-# =========================================================================
-# Gradio UI
-# =========================================================================
 
 def build_ui():
-    with gr.Blocks(title="East Frisian TTS — Dataset Recorder") as demo:
+    with gr.Blocks(title="East Frisian TTS Dataset Recorder") as demo:
         gr.Markdown(
             "# East Frisian TTS Dataset Recorder\n"
-            "Record sentences for the East Frisian Low Saxon TTS dataset.  \n"
-            "Sentences already in the original dataset are skipped automatically.  \n"
-            "New recordings can be downloaded as a zip file."
+            "Export your recordings after each session, before the Space restarts."
         )
-
-        status_md = gr.Markdown(value=get_status)
-
-        speaker_select = gr.Dropdown(
-            choices=SPEAKER_IDS,
-            value=SPEAKER_IDS[0],
-            label="Speaker ID",
-            info="Select the ID of the person currently recording.",
-            interactive=True,
-        )
-
+        status = gr.Markdown()
+        speaker = gr.Dropdown(SPEAKER_IDS, value=SPEAKER_IDS[0], label="Speaker ID")
         with gr.Row():
-            with gr.Column(scale=2):
-                sentence_box = gr.Textbox(
-                    label="Read this sentence aloud:",
-                    interactive=False,
-                    lines=3,
-                )
-                remaining_info = gr.Textbox(
-                    label="",
-                    interactive=False,
-                    lines=1,
-                )
-
-            with gr.Column(scale=1):
-                audio_input = gr.Audio(
-                    sources=["microphone"],
-                    type="numpy",
-                    label="Record your voice",
-                )
-
+            with gr.Column():
+                sentence = gr.Textbox(label="Read aloud", interactive=False, lines=3)
+                remaining = gr.Textbox(label="Available prompts", interactive=False)
+            audio = gr.Audio(sources=["microphone"], type="numpy", label="Recording")
         with gr.Row():
-            save_btn = gr.Button("Save recording", variant="primary")
-            skip_btn = gr.Button("Skip sentence")
-            load_btn = gr.Button("Load first sentence")
+            save = gr.Button("Save recording", variant="primary")
+            skip = gr.Button("Skip sentence")
+            reload = gr.Button("Load next sentence")
+        message = gr.Textbox(label="Status", interactive=False)
+        skipped = gr.State([])
+        download = gr.Button("Download new recordings (ZIP)")
+        file = gr.File(label="Download")
 
-        save_msg = gr.Textbox(label="Status", interactive=False, lines=1)
-        skipped_state = gr.State(set())
+        outputs = [sentence, remaining, status, audio]
 
-        gr.Markdown("---")
-        download_btn = gr.Button("Download new recordings (zip)")
-        download_file = gr.File(label="Download")
+        def load_next(skipped_prompts):
+            return *progress(skipped_prompts), None, ""
 
-        # --- event wiring ---
+        def skip_prompt(text, skipped_prompts):
+            if text:
+                skipped_prompts = [*skipped_prompts, prompt_key(text)]
+            return *load_next(skipped_prompts), skipped_prompts
 
-        def on_load(skipped):
-            if skipped is None:
-                skipped = set()
-            sent, rem = get_next_sentence(skipped)
-            return sent, rem, get_status(), skipped
-
-        load_btn.click(
-            fn=on_load,
-            inputs=[skipped_state],
-            outputs=[sentence_box, remaining_info, status_md, skipped_state],
-        )
-
-        save_btn.click(
-            fn=save_recording,
-            inputs=[audio_input, sentence_box, speaker_select, skipped_state],
-            outputs=[save_msg, sentence_box, remaining_info, status_md, audio_input, skipped_state],
-        )
-
-        skip_btn.click(
-            fn=skip_sentence,
-            inputs=[sentence_box, skipped_state],
-            outputs=[sentence_box, remaining_info, status_md, skipped_state],
-        )
-
-        download_btn.click(
-            fn=download_new_recordings,
-            inputs=[],
-            outputs=[download_file],
-        )
-
-        # Auto-load first sentence on page load
-        demo.load(
-            fn=on_load,
-            inputs=[skipped_state],
-            outputs=[sentence_box, remaining_info, status_md, skipped_state],
-        )
+        reload.click(load_next, [skipped], [*outputs, message])
+        demo.load(load_next, [skipped], [*outputs, message])
+        skip.click(skip_prompt, [sentence, skipped], [*outputs, message, skipped])
+        save.click(save_recording, [audio, sentence, speaker, skipped], [message, *outputs])
+        download.click(download_new_recordings, outputs=file)
 
     return demo
 
 
 if __name__ == "__main__":
-    demo = build_ui()
-    demo.launch()
+    build_ui().launch()
