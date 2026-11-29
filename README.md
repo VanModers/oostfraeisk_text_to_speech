@@ -13,7 +13,7 @@ Use Linux/WSL with a CUDA GPU and a Python environment with
 installed. This project was trained with Piper 1.4.2. Install `huggingface_hub`
 in the same environment.
 
-The dataset in `data/oostfraeisk/` contains 1,500 recordings (2.94 hours), mono
+The dataset in `data/oostfraeisk/` contains 1,601 recordings (3.14 hours), mono
 22,050 Hz WAVs, and paired transcripts. `metadata_multispeaker.csv` uses
 `utterance_id|speaker_label|text`, with labels `speaker_1` and `speaker_2`.
 
