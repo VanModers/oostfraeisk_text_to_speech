@@ -8,19 +8,24 @@ for the exported voice.
 
 ## Training
 
+- [Piper training scripts](training/piper/) reproduce the existing ONNX voice.
+- [OmniVoice training scripts](training/omnivoice/) fine-tunes a LoRA and renders a listening comparison.
+
+### Piper
+
 Use Linux/WSL with a CUDA GPU and a Python environment with
 [Piper's training dependencies and compiled alignment extension](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/TRAINING.md)
 installed. This project was trained with Piper 1.4.2. Install `huggingface_hub`
 in the same environment.
 
-The dataset in `data/oostfraeisk/` contains 1,601 recordings (3.14 hours), mono
+The dataset in `data/oostfraeisk/` contains 1,651 recordings (3.26 hours), mono
 22,050 Hz WAVs, and paired transcripts. `metadata_multispeaker.csv` uses
 `utterance_id|speaker_label|text`, with labels `speaker_1` and `speaker_2`.
 
 From the repository root:
 
 ```bash
-python train_piper.py --mode multi --max-epochs 3000
+python training/piper/train_piper.py --mode multi --max-epochs 3000
 ```
 
 Training uses character input and a German Thorsten acoustic warm start.
@@ -30,6 +35,7 @@ exports the final checkpoint with averaged embeddings to
 It also generates listening samples. Use `--skip-checkpoint-samples` to skip
 extra per-checkpoint exports, or `--checkpoint-selection best` to export
 the lowest-validation-loss checkpoint. Run `--help` for all options.
+Use `python training/piper/inspect_piper_logs.py --help` for log exports.
 
 ## Use the model
 

@@ -1,0 +1,8 @@
+{
+  "train": [
+    {"language_id": "frs", "manifest_path": ["data/tokens/train/data.lst"], "repeat": 1}
+  ],
+  "dev": [
+    {"language_id": "frs", "manifest_path": ["data/tokens/dev/data.lst"]}
+  ]
+}
