@@ -32,3 +32,4 @@ model_piper_multi/combined_*
 PRESENTATION_OVERVIEW.md
 presentation_data_audit.csv
 .local_archive/
+/training/omnivoice/exp/

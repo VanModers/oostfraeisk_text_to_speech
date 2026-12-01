@@ -6,11 +6,9 @@ Run from the repo root after the environment is set up (piper1-gpl installed).
 Works on Google Colab or any machine with a CUDA GPU.
 
 Usage:
-    python train_piper.py                       # single-speaker (default)
-    python train_piper.py --mode multi          # multi-speaker + averaged export
-    python train_piper.py --mode both           # train both and compare
-    python train_piper.py --mode both --batch-size 16 --max-epochs 1000
-    python train_piper.py --mode single --pretrained-ckpt /path/to/checkpoint.ckpt
+    python training/piper/train_piper.py                # single-speaker (default)
+    python training/piper/train_piper.py --mode multi   # multi-speaker + averaged export
+    python training/piper/train_piper.py --mode both    # train both and compare
 """
 
 import argparse
@@ -383,6 +381,10 @@ def run_training(
     log.info("Starting training  (num_speakers=%d, max_epochs=%d) ...", num_speakers, max_epochs)
     env = os.environ.copy()
     env["PIPER_AUDIO_LOG_EVERY"] = str(audio_log_every)
+    # Piper's subprocess imports the callback by its module name.
+    callback_dir = str(Path(__file__).resolve().parent)
+    pythonpath = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = os.pathsep.join([callback_dir, pythonpath]) if pythonpath else callback_dir
     subprocess.run(cmd, check=True, env=env)
     log.info("Training complete!")
 

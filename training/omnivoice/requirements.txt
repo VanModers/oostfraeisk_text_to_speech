@@ -1,0 +1,5 @@
+omnivoice[lora] @ git+https://github.com/k2-fsa/OmniVoice.git@08be0b4ccbac3e13e374e86fbfead4b4cac343e2
+transformers>=5.3,<6
+peft==0.21.2
+piper-tts==1.4.2
+soxr
