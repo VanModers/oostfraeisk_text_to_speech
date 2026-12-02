@@ -2,11 +2,11 @@
   "text": "Moin! Up 't äen fan d' weğ is 'n tûun. Dor sit 'n iem up 'n blöyem.",
   "transcript": "moin! up 't äen fan d' weğ is 'n tûun. dor sit 'n iem up 'n blöyem.",
   "language": "frs",
-  "instruct": "female, young adult, moderate pitch",
+  "instruct": "female, young adult, low pitch",
   "base_revision": "c5fdb5ccb189668d56333f77ba2629f4cd7535f4",
   "adapter_revision": "1bf4f5d36afa3968704b66c4f936c7c045aefb27",
-  "seed": 0,
-  "steps": 64,
+  "seed": 47,
+  "steps": 32,
   "guidance_scale": 1.5,
-  "device": "cuda:0"
+  "device": "cpu"
 }

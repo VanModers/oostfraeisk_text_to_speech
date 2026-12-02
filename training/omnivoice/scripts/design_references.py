@@ -14,8 +14,8 @@ from textnorm import normalize
 
 REFERENCE_TEXT = "Moin! Up 't äen fan d' weğ is 'n tûun. Dor sit 'n iem up 'n blöyem."
 VOICE_DESIGNS = {
-    "female": "female, young adult, moderate pitch",
-    "male": "male, middle-aged, low pitch",
+    "female": "female, young adult, very high pitch",
+    "male": "male, young adult, low pitch",
 }
 
 
