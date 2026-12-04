@@ -29,7 +29,7 @@
   "resume_from_checkpoint": null,
   "init_from_checkpoint": "k2-fsa/OmniVoice",
   "use_lora": true,
-  "lora_r": 32,
+  "lora_r": 64,
   "lora_alpha": 64,
   "lora_dropout": 0.05,
   "lora_bias": "none",
