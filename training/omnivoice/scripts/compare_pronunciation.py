@@ -11,7 +11,7 @@ from paths import ADAPTER, MANIFESTS, ROOT, RUN
 from spoken_text import normalize_for_speech
 
 
-# The target vowels are documented in Oostfräisk Tóólleer, sections 2.2.2 and 2.2.6.
+# The target vowels are documented in Oostfräisk Tóólleer, section 2.2.
 # The buer and stäem examples are based on corpus sentences 0302 and 0263.
 CASES = (
     ("rueb-seen", ("rueb",), "Ik heb 'n rueb säin."),
@@ -21,6 +21,33 @@ CASES = (
     ("staem", ("stäem", "buer"), "Däi buer laağde mit 'n dunker stäem."),
     ("häen", ("häen",), "Däi häen sit in 't nüst t' aier bröyden, dat kan ik dii säegen."),
     ("control", ("rüeğ", "nuu"), "Mii daajt d' rüeğ seer un ik góó nuu up bäer."),
+    # Full lines from texts/rec0.txt (56, 190, 322, 407, 882, 1023).
+    (
+        "long-diecht-gnueb", ("diecht", "gnueb"),
+        "Doo ik däi melk tau d' köylskap uut hóól, dau ik nóóderhand däi köylskapsdööer diecht, "
+        "indeem ik hum mit d' elbôoğ 'n gnueb geev. Woo daajst duu 't?",
+    ),
+    (
+        "long-riisfael", ("riisfäel", "diecht", "poegen"),
+        "Um däi riisfäel diecht bii miin huus kan ik in disser jorstiid fóók däi häiel nacht lang "
+        "däi poegen kwakken höören.",
+    ),
+    (
+        "long-saegen", ("säegen", "säegent"),
+        "Jii bünt näit ferplicht't, wat t' säegen, doch dat, wat Jii säegent, kan teegen Jau ferwend't worden.",
+    ),
+    (
+        "long-trielt", ("trielt",),
+        "Doo däi tsuğ döör d' bóónhof fort, klingent fäel däi fensters un dat häiel huus trielt.",
+    ),
+    (
+        "long-maeng", ("mäeng", "pepier", "äeng"),
+        "Däi mäeng an pepier, däi in 'n land produsäärt word't, staajt in 'n äeng ferheltnis tau siin kultürniwo.",
+    ),
+    (
+        "long-weekenaen", ("säeğt", "weekenäen"),
+        "Tom het mii säeğt, dat häi un Marió beofsichtigent, tauken weekenäen an d' strand t' foren.",
+    ),
 )
 VOICES = ROOT / "space/voices"
 SEED = 0
@@ -77,7 +104,8 @@ def write_index(output, models, voices, cases, steps, counts):
         '<style>body{font:16px system-ui;margin:2rem}th,td{text-align:left;padding:.4rem}'
         'audio{width:15rem}td{vertical-align:top}</style>',
         '<h1>Oostfräisk pronunciation</h1>',
-        f'<p>Listen for the glide in <b>ue</b> /ʊˑə/ and <b>äe</b> /ɛˑə/.'
+        f'<p>Listen for the glides in <b>ue</b> /ʊˑə/, <b>äe</b> /ɛˑə/, <b>ie</b> /ɪˑə/, '
+        f'and <b>oe</b> /ɔˑə/.'
         f' Fixed voice prompts · {steps} steps · seed {SEED}.</p>',
     ]
     for label, adapter in models.items():
@@ -85,7 +113,7 @@ def write_index(output, models, voices, cases, steps, counts):
     if counts is not None:
         summary = ", ".join(f"{word} ({hits} tokens, {speakers} speakers)"
                             for word, (hits, speakers) in counts.items())
-        lines.append(f'<p>Exact word counts in the training split · {escape(summary)}</p>')
+        lines.append(f'<p>Exact word counts in the {escape(RUN.name)} training split · {escape(summary)}</p>')
     lines.append('<table><tr><th>Sentence and target words</th>' + ''.join(
         f'<th>{voice.title()} · {label.title()}</th>' for label, voice in columns
     ) + '</tr>')

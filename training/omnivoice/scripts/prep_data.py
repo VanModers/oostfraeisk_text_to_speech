@@ -1,5 +1,6 @@
 """Prepare East Frisian WAVs at 24 kHz and write the split manifest."""
 
+import argparse
 import json
 import os
 import random
@@ -16,7 +17,7 @@ from paths import ALL_MANIFEST as MANIFEST, CORPUS, PREPARED as OUT_AUDIO, REPO
 from textnorm import normalize
 
 sys.path.insert(0, str(REPO))
-from dataset_recordings import read_dataset, sentence_index
+from dataset_recordings import MULTISPEAKER, SPEAKER_IDS, read_dataset, read_metadata, sentence_index, wav_paths
 
 SR = 24000
 HELD_OUT_PER_SPEAKER = 25
@@ -92,17 +93,35 @@ def process(job):
 
 # ---------------------------------------------------------------- metadata
 
+def audio_jobs(multi, wavs, prefix=""):
+    return [{
+        "id": prefix + utterance_id, "speaker": speaker, "raw_text": text, "text": normalize(text),
+        "src": str(wavs[utterance_id]), "dst": str(OUT_AUDIO / f"{prefix}{utterance_id}.wav"),
+    } for utterance_id, (speaker, text) in multi.items()]
+
+
 def corpus_records():
     _, multi, wavs = read_dataset(CORPUS)
-    return [{
-        "id": utterance_id, "speaker": speaker, "raw_text": text, "text": normalize(text),
-        "src": str(wavs[utterance_id]), "dst": str(OUT_AUDIO / f"{utterance_id}.wav"),
-    } for utterance_id, (speaker, text) in multi.items()]
+    return audio_jobs(multi, wavs)
+
+
+def extra_records(directory):
+    multi = read_metadata(directory / MULTISPEAKER)
+    wavs = wav_paths(directory)
+    if not multi or multi.keys() != wavs.keys():
+        raise ValueError(f"{directory}: extra metadata and WAVs must have the same nonempty set of IDs")
+    if any(speaker not in SPEAKER_IDS for speaker, _ in multi.values()):
+        raise ValueError(f"{directory}: use the existing speaker IDs {', '.join(SPEAKER_IDS)}")
+    return audio_jobs(multi, wavs, prefix="extra_")
+
+
+def split_key(text):
+    return re.sub(r"[\W_]+", " ", text).strip()
 
 
 def assign_splits(rows):
     # Group repeated text across speakers, including punctuation-only variants.
-    keys = {row["id"]: re.sub(r"[\W_]+", " ", row["text"]).strip() for row in rows}
+    keys = {row["id"]: split_key(row["text"]) for row in rows}
     latest = sorted(rows, key=lambda row: sentence_index(row["id"]), reverse=True)
     shuffled = latest.copy()
     random.Random(1234).shuffle(shuffled)
@@ -124,11 +143,31 @@ def assign_splits(rows):
         row["split"] = splits.get(keys[row["id"]], "train")
 
 
+def append_training_extras(rows, extras, feats):
+    from compare_pronunciation import CASES
+
+    held_out = {split_key(row["text"]) for row in rows if row["split"] != "train"}
+    held_out.update(split_key(normalize(text)) for _, _, text in CASES)
+    for row in extras:
+        if split_key(row["text"]) in held_out:
+            raise ValueError(f"{row['id']}: extra transcript matches a listening or held-out sentence")
+        result = feats[row["id"]]
+        if "error" in result:
+            raise ValueError(f"{row['id']}: {result['error']}")
+        if not 1 <= result["duration"] <= 20:
+            raise ValueError(f"{row['id']}: expected 1–20 seconds after trimming")
+        rows.append({k: v for k, v in row.items() if k not in ("src", "dst")} | result | {"split": "train"})
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--extra-recordings", type=Path, help="directory of native WAVs and multispeaker metadata")
+    args = parser.parse_args()
     recs = corpus_records()
+    extras = extra_records(args.extra_recordings) if args.extra_recordings else []
     workers = min(8, int(os.environ.get("SLURM_CPUS_PER_TASK", os.cpu_count() or 1)))
     with Pool(workers) as pool:
-        feats = {f["id"]: f for f in pool.imap_unordered(process, recs, chunksize=32)}
+        feats = {f["id"]: f for f in pool.imap_unordered(process, recs + extras, chunksize=32)}
 
     rows = []
     for row in recs:
@@ -138,12 +177,16 @@ def main():
             continue
         rows.append({k: v for k, v in row.items() if k not in ("src", "dst")} | result)
     assign_splits(rows)
+    errors = len(recs) - len(rows)
+    if extras:
+        append_training_extras(rows, extras, feats)
+        print(f"Added {len(extras)} native recordings to the training split")
 
     MANIFEST.parent.mkdir(parents=True, exist_ok=True)
     with MANIFEST.open("w", encoding="utf-8") as f:
         for row in rows:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
-    print(f"Wrote {MANIFEST}: {len(rows)} clips, {len(recs) - len(rows)} errors")
+    print(f"Wrote {MANIFEST}: {len(rows)} clips, {errors} errors")
 
 
 if __name__ == "__main__":

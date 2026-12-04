@@ -1,10 +1,14 @@
 #!/bin/bash
 # Prepare the corpus, train the East Frisian LoRA, and render the comparison pack.
-# Usage: bash train.sh [output_dir] (GPU and the OmniVoice venv required)
+# Usage: bash train.sh [output_dir] [extra_recordings_dir] (GPU and OmniVoice venv required)
 set -euo pipefail
 SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(dirname "$SCRIPTS")"
 OUT="${1:-$ROOT/exp/lora}"
+PREP_ARGS=()
+if [[ -n "${2:-}" ]]; then
+    PREP_ARGS=(--extra-recordings "$(realpath -e "$2")")
+fi
 mkdir -p "$OUT"
 cd "$OUT"
 export OMNIVOICE_RUN_DIR="$PWD"
@@ -15,7 +19,7 @@ if [[ -e train_lora.json ]]; then
 fi
 
 python -c 'import torch; assert torch.cuda.is_available() and torch.cuda.is_bf16_supported(), "A CUDA GPU with BF16 support is required"; print(torch.cuda.get_device_name(0))'
-python "$SCRIPTS/prep_data.py"
+python "$SCRIPTS/prep_data.py" "${PREP_ARGS[@]}"
 python "$SCRIPTS/make_manifests.py"
 
 BASE=$(python "$SCRIPTS/paths.py")
