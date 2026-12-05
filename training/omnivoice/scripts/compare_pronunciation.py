@@ -16,6 +16,7 @@ from spoken_text import normalize_for_speech
 CASES = (
     ("rueb-seen", ("rueb",), "Ik heb 'n rueb säin."),
     ("rueb-sand", ("rueb",), "Up 't sand liğt 'n rueb."),
+    ("wuel", ("wuel",), "Däi wuel is sâacht un warm."),
     ("fuel-phrase", ("fuel", "fläes"), "'n fuel fläes"),
     ("fuel-sentence", ("fuel", "fläes"), "Dor is noch 'n fuel fläes."),
     ("buer", ("buer",), 'Däi buer see teegen hum: "Duu sast gaud undloont worden."'),
