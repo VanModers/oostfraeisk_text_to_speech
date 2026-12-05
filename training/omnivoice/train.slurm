@@ -18,4 +18,4 @@ source "${OMNIVOICE_VENV:-$HOME/.venvs/frs-omnivoice}/bin/activate"
 export HF_HOME="${HF_HOME:-/scratch/$USER/frs-hf}"
 export OMP_NUM_THREADS=1
 
-bash training/omnivoice/scripts/train.sh "${1:-/scratch/$USER/frs-omnivoice/$SLURM_JOB_ID}" "${2:-}"
+bash training/omnivoice/scripts/train.sh "${1:-/scratch/$USER/frs-omnivoice/$SLURM_JOB_ID}" "${@:2}"

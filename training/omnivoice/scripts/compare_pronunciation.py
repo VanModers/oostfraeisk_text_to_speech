@@ -16,10 +16,12 @@ from spoken_text import normalize_for_speech
 CASES = (
     ("rueb-seen", ("rueb",), "Ik heb 'n rueb säin."),
     ("rueb-sand", ("rueb",), "Up 't sand liğt 'n rueb."),
+    ("fuel-phrase", ("fuel", "fläes"), "'n fuel fläes"),
+    ("fuel-sentence", ("fuel", "fläes"), "Dor is noch 'n fuel fläes."),
     ("buer", ("buer",), 'Däi buer see teegen hum: "Duu sast gaud undloont worden."'),
     ("uem", ("weeruem",), "Ik kum weeruem, miin fründ."),
     ("staem", ("stäem", "buer"), "Däi buer laağde mit 'n dunker stäem."),
-    ("häen", ("häen",), "Däi häen sit in 't nüst t' aier bröyden, dat kan ik dii säegen."),
+    ("häen", ("häen", "säegen"), "Däi häen sit in 't nüst t' aier bröyden, dat kan ik dii säegen."),
     ("control", ("rüeğ", "nuu"), "Mii daajt d' rüeğ seer un ik góó nuu up bäer."),
     # Full lines from texts/rec0.txt (56, 190, 322, 407, 882, 1023).
     (
