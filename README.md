@@ -1,10 +1,9 @@
 ﻿# East Frisian text-to-speech
 
-Piper/VITS speech synthesis for East Frisian Low Saxon (Oostfräisk). The model
-learns from two speakers and uses their equally averaged speaker embeddings
-for the exported voice.
+Speech synthesis for East Frisian Low Saxon (Oostfräisk).
 
-- [Model on Hugging Face](https://huggingface.co/VanModers114/East_Frisian_TTS)
+- [Piper ONNX voice](https://huggingface.co/VanModers114/East_Frisian_TTS) for local CPU inference.
+- [OmniVoice LoRA adapter](https://huggingface.co/VanModers114/East_Frisian_OmniVoice) for the [Ooversetter](https://oostfraeisk.org/translator).
 
 ## Training
 
@@ -18,9 +17,11 @@ Use Linux/WSL with a CUDA GPU and a Python environment with
 installed. This project was trained with Piper 1.4.2. Install `huggingface_hub`
 in the same environment.
 
-The dataset in `data/oostfraeisk/` contains 1,651 recordings (3.26 hours), mono
+The dataset in `data/oostfraeisk/` contains 1,756 recordings, mono
 22,050 Hz WAVs, and paired transcripts. `metadata_multispeaker.csv` uses
 `utterance_id|speaker_label|text`, with labels `speaker_1` and `speaker_2`.
+Some transcripts come from [Tatoeba](https://tatoeba.org/) under
+[CC BY 2.0 France](https://creativecommons.org/licenses/by/2.0/fr/).
 
 From the repository root:
 
@@ -37,7 +38,7 @@ extra per-checkpoint exports, or `--checkpoint-selection best` to export
 the lowest-validation-loss checkpoint. Run `--help` for all options.
 Use `python training/piper/inspect_piper_logs.py --help` for log exports.
 
-## Use the model
+## Use Piper locally
 
 Install Piper and the Hugging Face client:
 
@@ -62,5 +63,11 @@ with wave.open("oostfraeisk.wav", "wb") as wav_file:
     voice.synthesize_wav("Moin, woo gaajt 't dii?", wav_file)
 ```
 
-The model runs on CPU. Alternatively, try the TTS integration of the [Ooversetter](https://oostfraeisk.org/translator)
-without installing anything.
+## OmniVoice
+
+The rank-32 LoRA uses the same corpus with extra weight on pronunciation examples.
+
+[OmniVoice code](https://github.com/k2-fsa/OmniVoice/blob/08be0b4ccbac3e13e374e86fbfead4b4cac343e2/LICENSE)
+is Apache-2.0. The [pretrained weights](https://huggingface.co/k2-fsa/OmniVoice/blob/c5fdb5ccb189668d56333f77ba2629f4cd7535f4/README.md#license)
+are CC BY-NC. The bundled audio tokenizer has separate
+[Boson Higgs Audio 2 and Meta Llama 3 terms](https://huggingface.co/k2-fsa/OmniVoice/blob/c5fdb5ccb189668d56333f77ba2629f4cd7535f4/audio_tokenizer/LICENSE).

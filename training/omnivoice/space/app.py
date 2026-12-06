@@ -24,7 +24,7 @@ from spoken_text import normalize_for_speech
 ROOT = Path(__file__).resolve().parent
 SPACE_ID = "VanModers114/East-Frisian-TTS-Test"
 ADAPTER_ID = os.getenv("ADAPTER_REPO_ID", "VanModers114/East_Frisian_OmniVoice")
-ADAPTER_REVISION = os.getenv("ADAPTER_REVISION", "1bf4f5d36afa3968704b66c4f936c7c045aefb27")
+ADAPTER_REVISION = os.getenv("ADAPTER_REVISION", "f99dbc9b779df4c5dbead62167a547194e9116fa")
 MAX_TEXT_CHARS = 2_000
 MAX_REFERENCE_SECONDS = 20
 VOICES = [("Synthetic female", "female"), ("Synthetic male", "male")]
