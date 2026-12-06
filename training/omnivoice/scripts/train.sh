@@ -1,14 +1,17 @@
 #!/bin/bash
 # Prepare the corpus, train the East Frisian LoRA, and render the comparison pack.
-# Usage: bash train.sh [output_dir] [extra_recordings_dir | --language-ratio-test baseline_run_dir]
+# Usage: bash train.sh [output_dir] [extra_recordings_dir | --language-ratio-test run_dir | --pronunciation-test run_dir]
 set -euo pipefail
 SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(dirname "$SCRIPTS")"
 OUT="${1:-$ROOT/exp/lora}"
 BASELINE=""
+PRONUNCIATION_BASELINE=""
 PREP_ARGS=()
 if [[ "${2:-}" == --language-ratio-test ]]; then
     BASELINE=$(realpath -e "${3:?Pass the baseline run directory after --language-ratio-test.}")
+elif [[ "${2:-}" == --pronunciation-test ]]; then
+    PRONUNCIATION_BASELINE=$(realpath -e "${3:?Pass the rank32-plus105 run directory after --pronunciation-test.}")
 elif [[ -n "${2:-}" ]]; then
     PREP_ARGS=(--extra-recordings "$(realpath -e "$2")")
 fi
@@ -31,6 +34,13 @@ if [[ -n "$BASELINE" ]]; then
         echo "Missing tokenized train or dev data in $BASELINE" >&2
         exit 1
     fi
+elif [[ -n "$PRONUNCIATION_BASELINE" ]]; then
+    CONFIG="$PRONUNCIATION_BASELINE/train_lora.json"
+    BASE=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["init_from_checkpoint"])' "$CONFIG")
+    test -f "$BASE/audio_tokenizer/config.json"
+    test -f "$PRONUNCIATION_BASELINE/adapter/adapter_model.safetensors"
+    python "$SCRIPTS/focus_pronunciation.py" "$PRONUNCIATION_BASELINE/data/manifests" data/manifests
+    bash "$SCRIPTS/tokenize.sh" "$BASE/audio_tokenizer"
 else
     python "$SCRIPTS/prep_data.py" "${PREP_ARGS[@]}"
     python "$SCRIPTS/make_manifests.py"
@@ -66,7 +76,13 @@ STEP=$(python -c 'import json; print(json.load(open("train_lora.json"))["steps"]
 mkdir -p adapter
 cp "checkpoints/checkpoint-$STEP"/{adapter_config.json,adapter_model.safetensors,tokenizer*} adapter/
 echo "Adapter: $PWD/adapter"
-if [[ -z "$BASELINE" ]]; then
+if [[ -n "$PRONUNCIATION_BASELINE" ]]; then
+    python "$SCRIPTS/compare_pronunciation.py" \
+        --current "$PRONUNCIATION_BASELINE/adapter" --candidate "$PWD/adapter" \
+        --case rueb-seen --case rueb-sand --case fuel-phrase --case fuel-sentence \
+        --case wuel --case häen --case short-diecht --case control --case buer \
+        --case auerk --case genaau --case aauto-blaau
+elif [[ -z "$BASELINE" ]]; then
     python "$SCRIPTS/compare.py"
     echo "Listening pack: $PWD/comparison/index.html"
 fi

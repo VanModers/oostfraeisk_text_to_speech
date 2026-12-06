@@ -23,6 +23,10 @@ CASES = (
     ("uem", ("weeruem",), "Ik kum weeruem, miin fründ."),
     ("staem", ("stäem", "buer"), "Däi buer laağde mit 'n dunker stäem."),
     ("häen", ("häen", "säegen"), "Däi häen sit in 't nüst t' aier bröyden, dat kan ik dii säegen."),
+    ("short-diecht", ("diecht",), "Däi dööer is diecht."),
+    ("auerk", ("auerk",), "Mörn for ik nóó Auerk."),
+    ("genaau", ("genaau",), "Dat wäit ik genaau."),
+    ("aauto-blaau", ("aauto", "blaau"), "Dat aauto is blaau."),
     ("control", ("rüeğ", "nuu"), "Mii daajt d' rüeğ seer un ik góó nuu up bäer."),
     # Full lines from texts/rec0.txt (56, 190, 322, 407, 882, 1023).
     (
