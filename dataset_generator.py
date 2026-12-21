@@ -14,13 +14,39 @@ TEXT_FILE = "texts/rec0.txt"   # Your input text file
 OUTPUT_DIR = "data/oostfraeisk"                # Where recordings and metadata.csv will be saved
 SAMPLE_RATE = 22050                      # Sample rate for recording (Hz)
 CHANNELS = 1                             # Mono audio
-DEFAULT_SPEAKER_ID = "speaker_2"         # Standard-Sprecher-ID für metadata_multispeaker.csv
+DEFAULT_SPEAKER_ID = "speaker_2"         # Default speaker ID for metadata_multispeaker.csv
 # -------------------------
 
 def trim_silence(audio, top_db=35):
     """Trim trailing silence from audio using librosa."""
     trimmed, _ = librosa.effects.trim(audio, top_db=top_db)
     return trimmed
+
+def play_recording(filepath):
+    """Play a recorded WAV so the take can be checked by ear."""
+    audio, sample_rate = sf.read(str(filepath), dtype="float32")
+    sd.play(audio, sample_rate)
+    sd.wait()
+
+def last_recording():
+    """Return (utterance_id, wav path) of the newest dataset entry."""
+    path = Path(OUTPUT_DIR) / "metadata.csv"
+    rows = read_metadata(path) if path.is_file() else {}
+    if not rows:
+        return None, None
+    utterance_id = max(rows, key=sentence_index)
+    return utterance_id, Path(OUTPUT_DIR) / "wavs" / f"{utterance_id}.wav"
+
+def play_last_recording():
+    """Play the newest recorded take."""
+    utterance_id, filepath = last_recording()
+    if utterance_id is None:
+        print("No recording yet.")
+    elif not filepath.is_file():
+        print(f"No WAV found for {utterance_id}.")
+    else:
+        print(f"\nPlaying {utterance_id} ...")
+        play_recording(filepath)
 
 def select_input_device():
     """Let the user pick an input device. Returns the device index or None for the system default."""
@@ -29,25 +55,35 @@ def select_input_device():
     inputs = [(i, d) for i, d in enumerate(devices)
               if d["max_input_channels"] > 0 and d["hostapi"] == mme_index]
     if not inputs:
-        raise RuntimeError("Kein Aufnahmegerät gefunden.")
+        raise RuntimeError("No input device found.")
 
     default_in = sd.default.device[0]
-    print("\nVerfügbare Mikrofone:")
+    print("\nAvailable microphones:")
     for i, d in inputs:
-        marker = " (Standard)" if i == default_in else ""
+        marker = " (default)" if i == default_in else ""
         print(f"  [{i}] {d['name']}{marker}")
 
     while True:
-        choice = input("Mikrofon-Nummer eingeben (ENTER für Standard): ").strip()
+        choice = input("Microphone number (ENTER for default): ").strip()
         if not choice:
             return None
         if choice.isdigit() and int(choice) in [i for i, _ in inputs]:
             return int(choice)
-        print("Ungültige Auswahl, bitte erneut versuchen.")
+        print("Invalid choice, please try again.")
 
-def record_sentence(sentence, filename, device=None):
-    print(f"\nPlease read aloud:\n>>> {sentence}")
-    input("Press ENTER when ready to record...")
+def record_sentence(sentence, filename, device=None, repeat_last=None):
+    options = "Enter/p" + ("/r" if repeat_last else "") + "/exit"
+    while True:
+        print(f"\nPlease read aloud:\n>>> {sentence}")
+        answer = input(f"Record? ({options}): ").strip().lower()
+        if answer in ("p", "v", "play", "listen"):
+            play_last_recording()
+        elif repeat_last is not None and answer in ("r", "redo"):
+            repeat_last()
+        elif answer in ("exit", "quit", "q"):
+            return False
+        else:
+            break
     
     duration = max(3, len(sentence.split()) // 1.5 + 2)  # rough guess
     print(f"Recording... (approx {duration} seconds)")
@@ -64,6 +100,7 @@ def record_sentence(sentence, filename, device=None):
     # Save file
     sf.write(filename, recording, SAMPLE_RATE)
     print(f"Saved recording: {filename}")
+    return True
 
 def load_existing_metadata(metadata_path):
     """Load sentences and last index from metadata.csv if it exists."""
@@ -71,6 +108,29 @@ def load_existing_metadata(metadata_path):
     rows = read_metadata(path) if path.is_file() else {}
     sentences = {prompt_key(text) for fields in rows.values() for text in fields}
     return sentences, max(map(sentence_index, rows), default=0)
+
+def repeat_previous_recording(device=None):
+    """Re-record the newest dataset entry; the old WAV is restored on abort."""
+    path = Path(OUTPUT_DIR) / "metadata.csv"
+    rows = read_metadata(path) if path.is_file() else {}
+    if not rows:
+        print("No recording yet.")
+        return
+    utterance_id = max(rows, key=sentence_index)
+    sentence = rows[utterance_id][-1]
+    filepath = Path(OUTPUT_DIR) / "wavs" / f"{utterance_id}.wav"
+    previous = filepath.read_bytes() if filepath.is_file() else None
+    print(f"\nRedo {utterance_id}: {sentence}")
+    try:
+        record_sentence(sentence, str(filepath), device)
+    except BaseException:
+        if previous is not None:
+            filepath.write_bytes(previous)
+            print(f"\nAborted – restored previous take of {utterance_id}.")
+        elif filepath.is_file():
+            filepath.unlink()
+        raise
+    print(f"Saved new take for {utterance_id}.")
 
 def main():
     os.makedirs(os.path.join(OUTPUT_DIR, "wavs"), exist_ok=True)
@@ -83,11 +143,11 @@ def main():
 
     device = select_input_device()
     if device is None:
-        print("Verwende Standard-Mikrofon.")
+        print("Using default microphone.")
     else:
-        print(f"Verwende Mikrofon [{device}]: {sd.query_devices(device)['name']}")
+        print(f"Using microphone [{device}]: {sd.query_devices(device)['name']}")
 
-    speaker_id = input(f"Sprecher-ID eingeben (ENTER für {DEFAULT_SPEAKER_ID}): ").strip() or DEFAULT_SPEAKER_ID
+    speaker_id = input(f"Speaker ID (ENTER for {DEFAULT_SPEAKER_ID}): ").strip() or DEFAULT_SPEAKER_ID
     if speaker_id.isdigit():
         speaker_id = f"speaker_{speaker_id}"
 
@@ -95,14 +155,19 @@ def main():
     multispeaker_path = os.path.join(OUTPUT_DIR, "metadata_multispeaker.csv")
     existing_sentences, last_index = load_existing_metadata(metadata_path)
 
+    pending = []
+    for sentence in sentences:
+        key = prompt_key(sentence)
+        if key in existing_sentences:
+            continue
+        existing_sentences.add(key)
+        pending.append(sentence)
+    print(f"Skipping {len(sentences) - len(pending)} already recorded sentences.")
+    print("Commands: [Enter] = Record · [p] = Play last · [r] = Redo last · [exit] = Stop\n")
+
     with open(metadata_path, "ab") as meta, open(multispeaker_path, "ab") as multi:
         sentence_num = last_index + 1
-        for sentence in sentences:
-            key = prompt_key(sentence)
-            if key in existing_sentences:
-                print(f"Skipping already in metadata: {sentence}")
-                continue
-
+        for sentence in pending:
             filename = f"sentence_{sentence_num:04d}"
             filepath = os.path.join(OUTPUT_DIR, f"wavs/{filename}.wav")
 
@@ -112,12 +177,14 @@ def main():
                 filename = f"sentence_{sentence_num:04d}"
                 filepath = os.path.join(OUTPUT_DIR, f"wavs/{filename}.wav")
 
-            record_sentence(sentence, filepath, device)
+            if not record_sentence(sentence, filepath, device, repeat_last=lambda: repeat_previous_recording(device)):
+                print("\nStopped.")
+                return
+
             meta.write(metadata_bytes([(filename, sentence, sentence)], "\r\n"))
             meta.flush()
             multi.write(metadata_bytes([(filename, speaker_id, sentence)], "\r\n"))
             multi.flush()
-            existing_sentences.add(key)
             sentence_num += 1
 
     print("\n✅ Recording session complete!")
