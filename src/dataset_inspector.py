@@ -1,11 +1,14 @@
 import os
 import random
+from pathlib import Path
+
 import sounddevice as sd
 import soundfile as sf
 import pandas as pd
 
 # -------- CONFIG --------
-DATA_DIR = "data/oostfraeisk"         # Folder containing metadata.csv and wavs/
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = str(REPO_ROOT / "data" / "oostfraeisk")  # Folder containing metadata.csv and wavs/
 METADATA_FILE = os.path.join(DATA_DIR, "metadata.csv")
 WAVS_DIR = os.path.join(DATA_DIR, "wavs")
 SAMPLE_RATE = 22050

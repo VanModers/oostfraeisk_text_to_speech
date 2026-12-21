@@ -27,7 +27,8 @@ from dataset_recordings import (
     split_sentences,
 )
 
-ROOT = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent
+ROOT = next((p for p in (HERE, HERE.parent) if (p / "texts").is_dir()), HERE)
 TEXT_FILE = ROOT / "texts" / "rec0.txt"
 SPACE_METADATA = ROOT / "data" / METADATA
 METADATA_FILE = SPACE_METADATA if SPACE_METADATA.is_file() else DATASET / METADATA

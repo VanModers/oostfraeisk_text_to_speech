@@ -14,7 +14,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from zipfile import Path as ZipPath, ZipFile
 
-DATASET = Path(__file__).resolve().parent / "data" / "oostfraeisk"
+HERE = Path(__file__).resolve().parent
+ROOT = next((p for p in (HERE, HERE.parent) if (p / "data").is_dir()), HERE)
+DATASET = ROOT / "data" / "oostfraeisk"
 METADATA = "metadata.csv"
 MULTISPEAKER = "metadata_multispeaker.csv"
 SAMPLE_RATE = 22050

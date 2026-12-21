@@ -1,6 +1,8 @@
 import os
+from pathlib import Path
 
-METADATA_PATH = "data/oostfraeisk/metadata.csv"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+METADATA_PATH = str(REPO_ROOT / "data" / "oostfraeisk" / "metadata.csv")
 
 def fix_metadata(metadata_path):
     fixed_lines = []

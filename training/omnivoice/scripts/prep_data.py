@@ -16,7 +16,7 @@ import soundfile as sf
 from paths import ALL_MANIFEST as MANIFEST, CORPUS, PREPARED as OUT_AUDIO, REPO
 from textnorm import normalize
 
-sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "src"))
 from dataset_recordings import MULTISPEAKER, SPEAKER_IDS, read_dataset, read_metadata, sentence_index, wav_paths
 
 SR = 24000

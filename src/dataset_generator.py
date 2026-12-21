@@ -10,8 +10,9 @@ import winsound
 from dataset_recordings import metadata_bytes, prompt_key, read_metadata, sentence_index, split_sentences
 
 # -------- CONFIG --------
-TEXT_FILE = "texts/rec0.txt"   # Your input text file
-OUTPUT_DIR = "data/oostfraeisk"                # Where recordings and metadata.csv will be saved
+REPO_ROOT = Path(__file__).resolve().parent.parent
+TEXT_FILE = str(REPO_ROOT / "texts" / "rec0.txt")   # Your input text file
+OUTPUT_DIR = str(REPO_ROOT / "data" / "oostfraeisk")  # Where recordings and metadata.csv will be saved
 SAMPLE_RATE = 22050                      # Sample rate for recording (Hz)
 CHANNELS = 1                             # Mono audio
 DEFAULT_SPEAKER_ID = "speaker_2"         # Default speaker ID for metadata_multispeaker.csv

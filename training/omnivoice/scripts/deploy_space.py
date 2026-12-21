@@ -15,7 +15,7 @@ def space_files():
         "app.py": SPACE_ROOT / "app.py",
         "README.md": SPACE_ROOT / "README.md",
         "requirements.txt": SPACE_ROOT / "requirements.txt",
-        "audio_provenance.py": REPO / "audio_provenance.py",
+        "audio_provenance.py": REPO / "src" / "audio_provenance.py",
         "model.py": ROOT / "scripts/model.py",
         "model_spec.py": ROOT / "scripts/model_spec.py",
         "spoken_text.py": ROOT / "scripts/spoken_text.py",

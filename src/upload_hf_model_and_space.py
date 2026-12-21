@@ -6,6 +6,8 @@ from pathlib import Path
 
 from huggingface_hub import HfApi
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -24,17 +26,17 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--onnx-path",
-        default="model_piper_multi/oostfraeisk.onnx",
+        default=str(REPO_ROOT / "model_piper_multi" / "oostfraeisk.onnx"),
         help="Path to ONNX model file",
     )
     parser.add_argument(
         "--onnx-config-path",
-        default="model_piper_multi/oostfraeisk.onnx.json",
+        default=str(REPO_ROOT / "model_piper_multi" / "oostfraeisk.onnx.json"),
         help="Path to ONNX config json",
     )
     parser.add_argument(
         "--app-path",
-        default="app_piper.py",
+        default=str(REPO_ROOT / "src" / "app_piper.py"),
         help="Path to local app source file",
     )
     parser.add_argument(
@@ -61,12 +63,12 @@ def main() -> None:
     onnx_path = Path(args.onnx_path)
     onnx_config_path = Path(args.onnx_config_path)
     app_path = Path(args.app_path)
-    provenance_path = Path("audio_provenance.py")
-    model_readme_path = Path("hf_model_README.md")
-    space_readme_path = Path("hf_space_README.md")
-    transparency_path = Path("AI_AUDIO_TRANSPARENCY.md")
-    requirements_path = Path("hf_space_requirements.txt")
-    packages_path = Path("hf_space_packages.txt")
+    provenance_path = REPO_ROOT / "src" / "audio_provenance.py"
+    model_readme_path = REPO_ROOT / "hf_model_README.md"
+    space_readme_path = REPO_ROOT / "hf_space_README.md"
+    transparency_path = REPO_ROOT / "AI_AUDIO_TRANSPARENCY.md"
+    requirements_path = REPO_ROOT / "hf_space_requirements.txt"
+    packages_path = REPO_ROOT / "hf_space_packages.txt"
 
     if not args.skip_model_binaries:
         ensure_exists(onnx_path)

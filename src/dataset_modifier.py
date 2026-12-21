@@ -1,11 +1,13 @@
 import os
 import difflib
 import string
+from pathlib import Path
 
 # -------- CONFIG --------
-METADATA_PATH = "data/oostfraeisk/metadata.csv"
-METADATA_MULTISPEAKER_PATH = "data/oostfraeisk/metadata_multispeaker.csv"
-DICT_PATH = "frs.dic"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+METADATA_PATH = str(REPO_ROOT / "data" / "oostfraeisk" / "metadata.csv")
+METADATA_MULTISPEAKER_PATH = str(REPO_ROOT / "data" / "oostfraeisk" / "metadata_multispeaker.csv")
+DICT_PATH = str(REPO_ROOT / "frs.dic")
 # -------------------------
 
 
