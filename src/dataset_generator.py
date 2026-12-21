@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 
 import sounddevice as sd
@@ -72,20 +73,28 @@ def select_input_device():
             return int(choice)
         print("Invalid choice, please try again.")
 
-def record_sentence(sentence, filename, device=None, repeat_last=None):
-    options = "Enter/p" + ("/r" if repeat_last else "") + "/exit"
+def record_sentence(sentence, filename, device=None, repeat_last=None, jump_to=None):
+    options = "Enter/p" + ("/r" if repeat_last else "") + ("/j" if jump_to else "") + "/exit"
+    utterance_id = Path(filename).stem
     while True:
-        print(f"\nPlease read aloud:\n>>> {sentence}")
+        print(f"\nID {utterance_id}")
+        print(f"Please read aloud:\n>>> {sentence}")
         answer = input(f"Record? ({options}): ").strip().lower()
         if answer in ("p", "v", "play", "listen"):
             play_last_recording()
         elif repeat_last is not None and answer in ("r", "redo"):
             repeat_last()
+        elif jump_to is not None and (answer in ("j", "jump") or re.fullmatch(r"j\d+", answer)):
+            jump_to(answer[1:] or None)
         elif answer in ("exit", "quit", "q"):
             return False
         else:
             break
-    
+
+    record_audio(sentence, filename, device)
+    return True
+
+def record_audio(sentence, filename, device=None):
     duration = max(3, len(sentence.split()) // 1.5 + 2)  # rough guess
     print(f"Recording... (approx {duration} seconds)")
     winsound.Beep(1000,500)
@@ -101,7 +110,6 @@ def record_sentence(sentence, filename, device=None, repeat_last=None):
     # Save file
     sf.write(filename, recording, SAMPLE_RATE)
     print(f"Saved recording: {filename}")
-    return True
 
 def load_existing_metadata(metadata_path):
     """Load sentences and last index from metadata.csv if it exists."""
@@ -110,14 +118,13 @@ def load_existing_metadata(metadata_path):
     sentences = {prompt_key(text) for fields in rows.values() for text in fields}
     return sentences, max(map(sentence_index, rows), default=0)
 
-def repeat_previous_recording(device=None):
-    """Re-record the newest dataset entry; the old WAV is restored on abort."""
+def redo_recording(utterance_id, device=None):
+    """Re-record one existing dataset entry; the old WAV is restored on abort."""
     path = Path(OUTPUT_DIR) / "metadata.csv"
     rows = read_metadata(path) if path.is_file() else {}
-    if not rows:
-        print("No recording yet.")
+    if utterance_id not in rows:
+        print(f"Unknown sentence: {utterance_id}.")
         return
-    utterance_id = max(rows, key=sentence_index)
     sentence = rows[utterance_id][-1]
     filepath = Path(OUTPUT_DIR) / "wavs" / f"{utterance_id}.wav"
     previous = filepath.read_bytes() if filepath.is_file() else None
@@ -132,6 +139,70 @@ def repeat_previous_recording(device=None):
             filepath.unlink()
         raise
     print(f"Saved new take for {utterance_id}.")
+
+def repeat_previous_recording(device=None):
+    """Re-record the newest dataset entry."""
+    path = Path(OUTPUT_DIR) / "metadata.csv"
+    rows = read_metadata(path) if path.is_file() else {}
+    if not rows:
+        print("No recording yet.")
+        return
+    redo_recording(max(rows, key=sentence_index), device)
+
+def jump_to_recording(number=None, device=None):
+    """Re-record a specific sentence; [j] switches target, [b] returns to the current list sentence."""
+    path = Path(OUTPUT_DIR) / "metadata.csv"
+    while True:
+        if number is None:
+            number = input("Sentence number ([b] back): ").strip()
+        if number.lower() in ("b", "back", ""):
+            return
+        match = re.fullmatch(r"(?:sentence_)?(\d+)", number)
+        if not match:
+            print("Invalid sentence number.")
+            number = None
+            continue
+
+        utterance_id = f"sentence_{int(match.group(1)):04d}"
+        rows = read_metadata(path) if path.is_file() else {}
+        if utterance_id not in rows:
+            print(f"Unknown sentence: {utterance_id}.")
+            number = None
+            continue
+
+        sentence = rows[utterance_id][-1]
+        filepath = Path(OUTPUT_DIR) / "wavs" / f"{utterance_id}.wav"
+        previous = filepath.read_bytes() if filepath.is_file() else None
+
+        while True:
+            print(f"\nID {utterance_id}")
+            print(f"Please read aloud:\n>>> {sentence}")
+            answer = input("Record? (Enter/p/j/b/exit): ").strip().lower()
+            if answer in ("p", "play"):
+                if filepath.is_file():
+                    print(f"\nPlaying {utterance_id} ...")
+                    play_recording(filepath)
+                else:
+                    print(f"No WAV found for {utterance_id}.")
+            elif answer in ("j", "jump") or re.fullmatch(r"j\d+", answer):
+                number = answer[1:] or None
+                break
+            elif answer in ("b", "back", "exit", "quit", "q"):
+                return
+            else:
+                try:
+                    record_audio(sentence, str(filepath), device)
+                except BaseException:
+                    if previous is not None:
+                        filepath.write_bytes(previous)
+                        print(f"\nAborted – restored previous take of {utterance_id}.")
+                    elif filepath.is_file():
+                        filepath.unlink()
+                    raise
+                print(f"Saved new take for {utterance_id}.")
+                return
+        if number is not None:
+            continue
 
 def main():
     os.makedirs(os.path.join(OUTPUT_DIR, "wavs"), exist_ok=True)
@@ -164,7 +235,8 @@ def main():
         existing_sentences.add(key)
         pending.append(sentence)
     print(f"Skipping {len(sentences) - len(pending)} already recorded sentences.")
-    print("Commands: [Enter] = Record · [p] = Play last · [r] = Redo last · [exit] = Stop\n")
+    print("Commands: [Enter] = Record · [p] = Play last · [r] = Redo last · "
+          "[j] = Jump to sentence · [exit] = Stop\n")
 
     with open(metadata_path, "ab") as meta, open(multispeaker_path, "ab") as multi:
         sentence_num = last_index + 1
@@ -178,7 +250,11 @@ def main():
                 filename = f"sentence_{sentence_num:04d}"
                 filepath = os.path.join(OUTPUT_DIR, f"wavs/{filename}.wav")
 
-            if not record_sentence(sentence, filepath, device, repeat_last=lambda: repeat_previous_recording(device)):
+            if not record_sentence(
+                sentence, filepath, device,
+                repeat_last=lambda: repeat_previous_recording(device),
+                jump_to=lambda number=None: jump_to_recording(number, device),
+            ):
                 print("\nStopped.")
                 return
 
