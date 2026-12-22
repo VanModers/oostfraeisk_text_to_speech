@@ -73,18 +73,94 @@ def prompt_key(text):
     return unicodedata.normalize("NFC", " ".join(text.split()))
 
 
-def split_sentences(text, max_words=25):
+_SENTENCE_END = re.compile(r"[.!?]+[\"'”’]*")
+_DIALOGUE_SEPARATOR = re.compile(r'(?<=")\s+[-–—]\s+(?=")')
+_OPENING_CHARS = "\"'„“"
+_DASH_CHARS = "-\u2013\u2014"
+
+
+def _split_plain_sentences(text):
+    units = []
+    start = 0
+    for match in _SENTENCE_END.finditer(text):
+        end = match.end()
+        whitespace = re.match(r"\s+", text[end:])
+        if not whitespace:
+            continue
+        next_pos = end + whitespace.end()
+        if next_pos >= len(text):
+            continue
+        next_char = text[next_pos]
+        if next_char.isupper() or next_char in _OPENING_CHARS or next_char in _DASH_CHARS:
+            units.append(text[start:end].strip())
+            start = next_pos
+    if start < len(text):
+        units.append(text[start:].strip())
+    return [unit for unit in units if unit]
+
+
+def _split_dialogue_turn(turn):
+    turn = turn.strip()
+    if len(turn) >= 2 and turn[0] == '"' and turn[-1] == '"':
+        parts = _split_plain_sentences(turn[1:-1])
+        if len(parts) > 1:
+            return [f'"{part}"' for part in parts]
+    return _split_plain_sentences(turn)
+
+
+def _split_line_sentences(line):
+    line = line.strip()
+    if _DIALOGUE_SEPARATOR.search(line):
+        prompts = []
+        for turn in _DIALOGUE_SEPARATOR.split(line):
+            if turn.strip():
+                prompts.extend(_split_dialogue_turn(turn))
+        return prompts
+    return _split_plain_sentences(line)
+
+
+def _legacy_prompts(line, max_words=25):
+    line = line.strip()
+    words = line.split()
+    if not words:
+        return []
+    if len(words) > max_words:
+        return [
+            " ".join(words[start:start + max_words])
+            for start in range(0, len(words), max_words)
+        ]
+    return [line]
+
+
+def split_sentences(text):
+    prompts = []
+    for line in text.splitlines():
+        if line.strip():
+            prompts.extend(_split_line_sentences(line))
+    return prompts
+
+
+def pending_sentences(text, recorded):
+    """Return deduplicated unrecorded sentence prompts in file order.
+
+    Lines whose legacy 25-word chunks are all present in the metadata are
+    treated as already recorded so existing recordings are still skipped.
+    """
+    recorded = {prompt_key(key) for key in recorded}
+    seen = set(recorded)
     prompts = []
     for line in text.splitlines():
         line = line.strip()
-        words = line.split()
-        if len(words) > max_words:
-            prompts.extend(
-                " ".join(words[start:start + max_words])
-                for start in range(0, len(words), max_words)
-            )
-        elif line:
-            prompts.append(line)
+        if not line:
+            continue
+        if all(prompt_key(prompt) in recorded for prompt in _legacy_prompts(line)):
+            continue
+        for prompt in _split_line_sentences(line):
+            key = prompt_key(prompt)
+            if key in seen:
+                continue
+            seen.add(key)
+            prompts.append(prompt)
     return prompts
 
 

@@ -21,6 +21,7 @@ from dataset_recordings import (
     SAMPLE_RATE,
     SPEAKER_IDS,
     metadata_bytes,
+    pending_sentences,
     prompt_key,
     read_metadata,
     sentence_index,
@@ -65,16 +66,19 @@ def recorded_prompts(metadata):
 
 
 def progress(skipped=None):
+    text = TEXT_FILE.read_text(encoding="utf-8-sig")
     prompts = load_prompts()
     baseline = recorded_prompts(read_metadata(METADATA_FILE))
     with recording_db() as db:
         saved = {prompt for (prompt,) in db.execute("SELECT prompt FROM recordings")}
-    remaining = prompts.keys() - baseline - saved
+    available = pending_sentences(text, baseline)
+    available_keys = {prompt_key(prompt) for prompt in available}
+    remaining = [prompt for prompt in available if prompt_key(prompt) not in saved]
     skipped = set(skipped or [])
-    pending = [text for key, text in prompts.items() if key in remaining and key not in skipped]
+    pending = [prompt for prompt in remaining if prompt_key(prompt) not in skipped]
     status = (
         f"**{len(prompts)}** prompts  \n"
-        f"**{len(prompts.keys() & baseline)}** already in the dataset  \n"
+        f"**{len(prompts.keys() - available_keys)}** already in the dataset  \n"
         f"**{len(saved)}** recordings available in the ZIP  \n"
         f"**{len(remaining)}** still to record"
     )
